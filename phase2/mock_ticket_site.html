@@ -1,0 +1,651 @@
+<!DOCTYPE html>
+<!--
+  mock_ticket_site.html : 연습용 가상 공연/스포츠/뮤지컬/전시/캠핑 예매 사이트 (시연 전용)
+
+  주소 뒤에 ?event=concert|baseball|musical|popup|camping 을 붙이면 종목이 바뀐다.
+
+  에이전트(phase3)와 맞춰 둔 약속 - 바꿀 때 함께 확인할 것:
+   1) 하단 슬림 시연 리모컨 바(높이 44px)는 색상 인식기(ColorBlobDetector)가 마스킹으로 제외한다.
+   2) 예매 버튼(#reserveBtn) 배경색은 파랑/빨강/보라/초록 4종 중 하나이고, 동시에 1개만 보인다.
+      (같은 4색을 다른 큰 버튼/배너에 쓰지 않아야 인식기 중심 좌표가 틀어지지 않는다.)
+   3) 리모컨 버튼 문구("취소표 2석 발생시키기", "예매 버튼 위치 무작위 변경", "초기화")는
+      Playwright가 글자로 찾으므로 다른 곳에 같은 문구를 쓰지 않는다.
+   4) 결제창(#holdingOverlay)이 보이면 '선점 성공'으로 판정한다.
+   5) 결제 입력란 id(payerName, payerBirth, cardNumber, cardExpiry, cardPw)와 payBtn은 코레일 가상 사이트와 동일하다.
+-->
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>티켓온 (TICKET ON) · 예매 상세 (가상 시연)</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0;
+      font-family: "Malgun Gothic", "Noto Sans KR", -apple-system, "Segoe UI", sans-serif; }
+  body { background: #F4F5F7; color: #1F2937; min-height: 100vh; display: flex; flex-direction: column; padding-bottom: 52px; }
+
+  /* 상단 유틸 & 검색 헤더 & 서브 네비게이션 */
+  .util-bar { background: #111827; color: #D1D5DB; font-size: 11.5px; }
+  .util-inner { max-width: 1160px; margin: 0 auto; padding: 5px 24px; display: flex; justify-content: space-between; align-items: center; }
+  .util-links { display: flex; gap: 14px; }
+  .util-links a { color: #D1D5DB; text-decoration: none; }
+  .util-links a:hover { color: #FFFFFF; }
+
+  .topbar { background: #FFFFFF; border-bottom: 1px solid #E5E7EB; }
+  .topbar-inner { max-width: 1160px; margin: 0 auto; padding: 0 24px; height: 54px;
+                  display: flex; align-items: center; justify-content: space-between; gap: 20px; }
+  .brand { font-size: 20px; font-weight: 900; color: #111827; letter-spacing: -0.6px; display: flex; align-items: center; gap: 6px; }
+  .brand span { color: #BE185D; }
+  .search-bar { flex: 1; max-width: 380px; display: flex; align-items: center; border: 1.5px solid #D1D5DB;
+                border-radius: 999px; background: #F9FAFB; padding: 3px 6px 3px 14px; }
+  .search-bar input { flex: 1; border: 0; background: transparent; outline: none; font-size: 12.5px; }
+  .search-bar button { background: #111827; color: #FFFFFF; border: 0; border-radius: 999px; padding: 5px 12px; font-size: 11.5px; font-weight: 700; cursor: pointer; }
+  .user-nav { display: flex; align-items: center; gap: 14px; font-size: 12.5px; font-weight: 600; color: #374151; }
+  .user-pill { background: #F3F4F6; padding: 5px 11px; border-radius: 999px; color: #111827; }
+
+  .subnav { background: #FFFFFF; border-bottom: 1px solid #E5E7EB; }
+  .subnav-inner { max-width: 1160px; margin: 0 auto; padding: 0 24px; height: 38px; display: flex; gap: 24px; align-items: center; font-size: 13.5px; font-weight: 700; color: #4B5563; }
+  .subnav-inner a { text-decoration: none; color: inherit; padding: 8px 0; border-bottom: 2px solid transparent; }
+  .subnav-inner a.on { color: #BE185D; border-bottom-color: #BE185D; }
+
+  /* 메인 컨텐츠 (1280x800 첫 화면 안에 포스터+일정선택+예매패널 전체 노출) */
+  .site { max-width: 1160px; width: 100%; margin: 14px auto 24px; background: #FFFFFF; border-radius: 12px;
+          box-shadow: 0 2px 12px rgba(15, 23, 42, .08); position: relative; overflow: hidden; flex: 1; }
+  .content { padding: 18px 24px 22px; display: flex; flex-direction: column; gap: 16px; }
+
+  .hero { display: flex; gap: 20px; padding-bottom: 16px; border-bottom: 1px solid #E5E7EB; }
+  .poster { width: 132px; height: 176px; border-radius: 10px; flex-shrink: 0; overflow: hidden;
+            box-shadow: 0 6px 16px rgba(15, 23, 42, 0.14); }
+  .info { flex: 1; display: flex; flex-direction: column; gap: 8px; }
+  .tag-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .tag { background: #FCE7F3; color: #BE185D; font-size: 11.5px; font-weight: 800; padding: 3px 9px; border-radius: 999px; }
+  .sub-tag { background: #F3F4F6; color: #4B5563; font-size: 11.5px; font-weight: 600; padding: 3px 9px; border-radius: 6px; }
+  .rating { font-size: 12.5px; font-weight: 700; color: #111827; margin-left: auto; }
+  .info h1 { font-size: 21px; font-weight: 900; line-height: 1.25; color: #111827; }
+  .meta-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px 24px; margin-top: 2px; font-size: 13px; }
+  .meta-item { display: flex; gap: 10px; }
+  .meta-item span { width: 64px; color: #6B7280; flex-shrink: 0; }
+  .meta-item b { color: #1F2937; font-weight: 600; }
+
+  /* 예매 영역: 좌측(달력/회차/배치/등급) + 우측(예매 패널). flip 시 좌우 반전 */
+  .booking { display: flex; gap: 20px; align-items: flex-start; }
+  .booking.flip { flex-direction: row-reverse; }
+  .left { flex: 1; display: flex; flex-direction: column; gap: 12px; }
+
+  .sec-row { display: grid; grid-template-columns: 1.2fr 1fr; gap: 14px; }
+  h4 { font-size: 13px; font-weight: 800; color: #111827; margin-bottom: 6px; display: flex; justify-content: space-between; }
+  h4 small { font-weight: 500; color: #6B7280; font-size: 11.5px; }
+
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; }
+  .chip { padding: 7px 11px; border: 1px solid #D1D5DB; border-radius: 7px; font-size: 12.5px; color: #6B7280;
+          background: #FFFFFF; cursor: pointer; font-weight: 600; }
+  .chip.sel { border-color: #BE185D; color: #BE185D; background: #FDF2F8; font-weight: 800; }
+
+  .stage-wrap { border: 1px solid #E5E7EB; border-radius: 8px; padding: 8px 10px; background: #FAFAFB; }
+  .stage-bar { text-align: center; font-size: 10.5px; font-weight: 800; letter-spacing: 2px; color: #4B5563;
+               background: #E5E7EB; border-radius: 4px; padding: 3px 0; margin-bottom: 6px; }
+  .zonemap { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; }
+  .zone { height: 28px; border-radius: 5px; background: #E5E7EB; font-size: 11px; color: #6B7280;
+          display: flex; align-items: center; justify-content: center; font-weight: 600; }
+  .zone.hot { background: #FDE68A; color: #92400E; font-weight: 800; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  thead th { background: #F3F4F6; border-top: 2px solid #111827; padding: 8px; font-size: 12px; color: #374151; }
+  tbody td { border-bottom: 1px solid #E5E7EB; padding: 8px; text-align: center; }
+  td.grade { font-weight: 700; text-align: left; padding-left: 10px; display: flex; align-items: center; gap: 7px; }
+  .swatch { width: 9px; height: 9px; border-radius: 2px; display: inline-block; flex-shrink: 0; }
+  .soldout { color: #9CA3AF; }
+  .avail { color: #BE185D; font-weight: 800; }
+
+  /* 우측 예매 요약 패널 */
+  .panel { width: 280px; flex-shrink: 0; border: 1px solid #E5E7EB; border-radius: 10px; padding: 15px;
+           display: flex; flex-direction: column; gap: 9px; background: #FAFAFB; }
+  .panel-head { display: flex; justify-content: space-between; align-items: center; }
+  .panel h3 { font-size: 15px; font-weight: 800; color: #111827; }
+  .badge { padding: 4px 10px; border-radius: 999px; font-weight: 700; font-size: 11.5px; background: #FDE8E8; color: #B42318; }
+  .badge.open { background: #FCE7F3; color: #BE185D; }
+  .panel .row { display: flex; justify-content: space-between; align-items: center; font-size: 12.5px; color: #4B5563; }
+  .panel .row b { color: #111827; }
+  .panel select { border: 1px solid #D1D5DB; border-radius: 6px; padding: 3px 8px; font-size: 12.5px; font-weight: 700; background: #FFFFFF; }
+  .divider { border-top: 1px dashed #D1D5DB; margin: 2px 0; }
+  .total-row { display: flex; justify-content: space-between; align-items: center; font-size: 13.5px; font-weight: 800; color: #111827; }
+  .total-row strong { font-size: 16px; color: #BE185D; }
+  .benefit-box { font-size: 11px; color: #6B7280; background: #F3F4F6; border-radius: 6px; padding: 7px 9px; line-height: 1.45; }
+
+  .btn-reserve { width: 100%; height: 44px; border: 0; border-radius: 8px; color: #FFFFFF;
+                 font-size: 15px; font-weight: 800; cursor: pointer; background: #2563EB; }
+  .btn-disabled { width: 100%; height: 44px; border: 1px solid #D1D5DB; border-radius: 8px; background: #F3F4F6;
+                  color: #9CA3AF; font-size: 13.5px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
+
+  /* 푸터 */
+  .site-footer { background: #FFFFFF; border-top: 1px solid #E5E7EB; padding: 16px 24px; color: #6B7280; font-size: 11.5px; }
+  .footer-inner { max-width: 1160px; margin: 0 auto; display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+  .footer-links { display: flex; gap: 14px; font-weight: 600; color: #374151; margin-bottom: 4px; }
+
+  /* 결제창 */
+  #holdingOverlay { display: none; position: fixed; inset: 0 0 44px 0; background: rgba(15, 23, 42, .55);
+                    z-index: 80; align-items: center; justify-content: center; padding: 20px; }
+  .pay-card { width: 500px; border: 1px solid #E5E7EB; border-radius: 12px; background: #FFFFFF;
+              box-shadow: 0 12px 32px rgba(15,23,42,.22); overflow: hidden; }
+  .pay-head { background: #BE185D; color: #FFFFFF; padding: 15px 22px; display: flex; justify-content: space-between; align-items: center; }
+  .pay-head b { font-size: 16px; }
+  .timer { font-size: 20px; font-weight: 800; font-variant-numeric: tabular-nums; }
+  .pay-body { padding: 18px 22px; display: flex; flex-direction: column; gap: 12px; }
+  .summary { background: #F9FAFB; border-radius: 8px; padding: 12px 15px; font-size: 13.5px; line-height: 1.75; }
+  .summary b { color: #BE185D; }
+  .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .form-field label { display: block; font-size: 12px; color: #6B7280; margin-bottom: 4px; }
+  .form-field input { width: 100%; border: 1px solid #D1D5DB; border-radius: 6px; padding: 10px; font-size: 14.5px; }
+  .form-field.full { grid-column: 1 / -1; }
+  .pay-btn { background: #111827; color: #FFFFFF; border: 0; border-radius: 8px; padding: 14px; font-size: 15px; font-weight: 800; cursor: pointer; }
+  .pay-note { font-size: 12px; color: #6B7280; text-align: center; }
+  #paySuccess { display: none; padding: 36px 22px; text-align: center; line-height: 1.8; }
+  #paySuccess h3 { font-size: 21px; color: #BE185D; margin-bottom: 8px; }
+
+  /* 하단 슬림 시연 리모컨 바 (높이 44px) */
+  .remote-dock { position: fixed; left: 0; right: 0; bottom: 0; height: 44px; background: rgba(15, 23, 42, 0.94);
+                 color: #E2E8F0; display: flex; align-items: center; justify-content: center; gap: 10px; padding: 0 16px;
+                 z-index: 90; font-size: 12px; border-top: 1px solid #334155; }
+  .remote-label { font-weight: 700; color: #94A3B8; margin-right: 4px; }
+  .remote-dock button { background: #334155; color: #FFFFFF; border: 1px solid #475569; padding: 5px 12px;
+                        border-radius: 6px; font-size: 12px; font-weight: 600; cursor: pointer; }
+  .remote-dock button:hover { background: #475569; }
+</style>
+</head>
+<body>
+
+<div class="util-bar">
+  <div class="util-inner">
+    <span>연습용 가상 티켓 예매 서비스 · 실제 공연/스포츠 예매와 관련이 없습니다</span>
+    <div class="util-links">
+      <a href="mock_portal.html">← 통합 포털</a>
+      <span>예매확인/취소</span>
+      <span>이용안내</span>
+      <span>고객센터 1544-0000</span>
+    </div>
+  </div>
+</div>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">TICKET <span>ON</span></div>
+    <div class="search-bar">
+      <input placeholder="공연, 프로야구, 뮤지컬, 팝업, 캠핑 검색">
+      <button type="button">검색</button>
+    </div>
+    <div class="user-nav">
+      <span>마이티켓</span>
+      <span>예매대기</span>
+      <span class="user-pill">홍길동님</span>
+    </div>
+  </div>
+</header>
+
+<nav class="subnav">
+  <div class="subnav-inner" id="subnavLinks">
+    <a href="?event=concert" data-ev="concert">콘서트</a>
+    <a href="?event=baseball" data-ev="baseball">스포츠</a>
+    <a href="?event=musical" data-ev="musical">뮤지컬·연극</a>
+    <a href="?event=popup" data-ev="popup">전시·팝업</a>
+    <a href="?event=camping" data-ev="camping">캠핑·레저</a>
+  </div>
+</nav>
+
+<main class="site">
+  <section class="content">
+    <div class="hero">
+      <div class="poster" id="posterBox"></div>
+      <div class="info">
+        <div class="tag-row">
+          <span class="tag" id="evTag"></span>
+          <span class="sub-tag">단독 판매</span>
+          <span class="sub-tag">모바일 티켓</span>
+          <span class="rating">★ 4.9 (1,284건)</span>
+        </div>
+        <h1 id="evTitle"></h1>
+        <div class="meta-grid">
+          <div class="meta-item"><span>장소</span><b id="evVenue"></b></div>
+          <div class="meta-item"><span>관람시간</span><b id="evRuntime"></b></div>
+          <div class="meta-item"><span>일시</span><b id="evDate"></b></div>
+          <div class="meta-item"><span>관람등급</span><b id="evAge"></b></div>
+          <div class="meta-item"><span>예매제한</span><b>회차당 1인 최대 2매</b></div>
+          <div class="meta-item"><span>할인혜택</span><b>제휴카드 5% 청구할인 · 무이자</b></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="booking" id="booking">
+      <div class="left">
+        <div class="sec-row">
+          <div>
+            <h4>날짜 선택 <small>달력에서 일자를 선택하세요</small></h4>
+            <div class="chips" id="dates"></div>
+          </div>
+          <div>
+            <h4>회차 선택 <small id="stageLabel">시간대</small></h4>
+            <div class="chips" id="rounds"></div>
+          </div>
+        </div>
+
+        <div class="stage-wrap">
+          <div class="stage-bar" id="stageHeader">STAGE / 무대 방향</div>
+          <div class="zonemap" id="zonemap"></div>
+        </div>
+
+        <div>
+          <h4>좌석 등급 / 잔여 현황</h4>
+          <table>
+            <thead><tr><th style="text-align:left;padding-left:10px">등급</th><th>티켓 가격</th><th>할인가(제휴)</th><th>잔여석</th></tr></thead>
+            <tbody id="gradeBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <aside class="panel">
+        <div class="panel-head">
+          <h3>예매 정보</h3>
+          <span id="statusBadge" class="badge">전 좌석 매진</span>
+        </div>
+        <div class="row"><span>선택 날짜</span><b id="pDate"></b></div>
+        <div class="row"><span>선택 회차</span><b id="pRound"></b></div>
+        <div class="row"><span>선택 좌석</span><b id="pSeat">-</b></div>
+        <div class="row">
+          <span>예매 수량</span>
+          <select id="qtySelect" onchange="render()">
+            <option value="2" selected>2매</option>
+            <option value="1">1매</option>
+          </select>
+        </div>
+        <div class="row"><span>예매 수수료</span><b id="pFee">장당 2,000원</b></div>
+        <div class="divider"></div>
+        <div class="total-row"><span>총 결제 예정</span><strong id="pTotal">-</strong></div>
+        <div class="benefit-box">취소표 발생 시 5분간 우선 선점되며, 앱 결제 승인 후 최종 발권됩니다.</div>
+        <div id="btnSlot"></div>
+      </aside>
+    </div>
+  </section>
+</main>
+
+<!-- 결제창: 에이전트가 예매 버튼을 누르면 나타난다 -->
+<div id="holdingOverlay">
+  <div class="pay-card">
+    <div class="pay-head">
+      <b>티켓 결제</b>
+      <span>남은 시간 <span class="timer" id="timerDisplay">05:00</span></span>
+    </div>
+
+    <div class="pay-body" id="payForm">
+      <div class="summary" id="paySummary"></div>
+
+      <div class="form-row">
+        <div class="form-field">
+          <label for="payerName">예매자 이름</label>
+          <input id="payerName" autocomplete="off" placeholder="홍길동" maxlength="20">
+        </div>
+        <div class="form-field">
+          <label for="payerBirth">생년월일 6자리</label>
+          <input id="payerBirth" inputmode="numeric" autocomplete="off" placeholder="010101" maxlength="6">
+        </div>
+        <div class="form-field full">
+          <label for="cardNumber">카드 번호</label>
+          <input id="cardNumber" inputmode="numeric" autocomplete="off" placeholder="0000-0000-0000-0000" maxlength="19">
+        </div>
+        <div class="form-field">
+          <label for="cardExpiry">유효기간 (월/연)</label>
+          <input id="cardExpiry" autocomplete="off" placeholder="MM/YY" maxlength="5">
+        </div>
+        <div class="form-field">
+          <label for="cardPw">비밀번호 앞 2자리</label>
+          <input id="cardPw" type="password" autocomplete="off" placeholder="••" maxlength="2">
+        </div>
+      </div>
+
+      <button class="pay-btn" id="payBtn" onclick="submitPayment()">결제하기</button>
+      <div class="pay-note">연습용 화면이에요. 입력한 정보는 어디에도 저장되거나 전송되지 않습니다.</div>
+    </div>
+
+    <div id="paySuccess"></div>
+  </div>
+</div>
+
+<footer class="site-footer">
+  <div class="footer-inner">
+    <div>
+      <div class="footer-links">
+        <span>이용약관</span><span>개인정보처리방침</span><span>티켓예매안내</span><span>취소·환불규정</span><span>고객센터</span>
+      </div>
+      <div>(주)티켓온 시연환경 | 고객센터 1544-0000 | 본 페이지는 AI 에이전트 테스트용 가상 티켓 예매 사이트입니다.</div>
+    </div>
+    <div>© TICKET ON Mock Service</div>
+  </div>
+</footer>
+
+<aside class="remote-dock">
+  <span class="remote-label">시연 리모컨</span>
+  <button onclick="triggerCancellation()">[1] 취소표 2석 발생시키기</button>
+  <button onclick="shuffleUILayout()">[2] 예매 버튼 위치 무작위 변경</button>
+  <button onclick="resetDemo()">[3] 초기화</button>
+</aside>
+
+<script>
+  const BUTTON_COLORS = ['#2563EB', '#DC2626', '#7C3AED', '#059669'];   // 인식기가 아는 4색
+  const BUTTON_LABELS = ['예매하기', '좌석 선택', '예매 진행'];
+  const HOLD_SECONDS = 300;
+  const SWATCHES = ['#BE185D', '#0F172A', '#D97706', '#475569'];
+
+  // 자체 SVG 포스터 생성기 (외부 이미지/저작권 없이 카테고리별 포스터 표현)
+  function makePosterSVG(c1, c2, badge, line1, line2, shapeSvg) {
+    return `<svg viewBox="0 0 132 176" width="132" height="176" xmlns="http://www.w3.org/2000/svg">
+      <defs><linearGradient id="pg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${c1}"/><stop offset="100%" stop-color="${c2}"/></linearGradient></defs>
+      <rect width="132" height="176" fill="url(#pg)"/>
+      ${shapeSvg}
+      <rect x="10" y="10" width="58" height="18" rx="9" fill="rgba(255,255,255,0.2)"/>
+      <text x="39" y="22" text-anchor="middle" font-size="9" font-weight="800" fill="#fff">${badge}</text>
+      <text x="12" y="144" font-size="14" font-weight="900" fill="#fff">${line1}</text>
+      <text x="12" y="162" font-size="10" font-weight="600" fill="rgba(255,255,255,0.82)">${line2}</text>
+    </svg>`;
+  }
+
+  const EVENTS = {
+    concert: {
+      key: 'concert', tag: '콘서트', age: '만 7세 이상',
+      title: '가상 밴드 SPRING LIVE 2026 (연습용)',
+      venue: '가상 올림픽 아레나', date: '11.21(토) 18:00', runtime: '약 150분 (인터미션 없음)',
+      stageHeader: 'STAGE / 본 무대',
+      dates: ['11.20(금)', '11.21(토)', '11.22(일)'], selectedDate: 1,
+      rounds: ['1회차 15:00', '2회차 18:00'], selectedRound: 1,
+      zones: ['VIP', 'R', 'R', 'VIP', 'S', 'S', 'S', 'S', 'A', 'A', 'A', 'A'], hotZone: 'R',
+      grades: [
+        { name: 'VIP석', price: 154000 }, { name: 'R석', price: 132000, target: true },
+        { name: 'S석', price: 110000 }, { name: 'A석', price: 88000 },
+      ],
+      svg: makePosterSVG('#1E1B4B', '#BE185D', 'LIVE TOUR', 'SPRING', 'LIVE 2026',
+        '<circle cx="96" cy="52" r="34" fill="rgba(255,255,255,0.12)"/><path d="M20 96 Q66 64 112 96" stroke="rgba(255,255,255,0.55)" stroke-width="3" fill="none"/>'),
+    },
+    baseball: {
+      key: 'baseball', tag: '프로야구', age: '전체 관람가',
+      title: '가상 더비 프로야구 정규시즌 (연습용)',
+      venue: '가상 잠실 야구장', date: '11.21(토) 18:30', runtime: '약 180분',
+      stageHeader: 'GROUND / 홈플레이트 방향',
+      dates: ['11.20(금)', '11.21(토)', '11.22(일)'], selectedDate: 1,
+      rounds: ['주말 야간 18:30'], selectedRound: 0,
+      zones: ['테이블', '테이블', '블루', '블루', '블루', '블루', '레드', '레드', '레드', '레드', '외야', '외야'], hotZone: '블루',
+      grades: [
+        { name: '테이블석', price: 70000 }, { name: '블루존', price: 28000, target: true },
+        { name: '레드존', price: 23000 }, { name: '외야석', price: 13000 },
+      ],
+      svg: makePosterSVG('#064E3B', '#15803D', 'BASEBALL', 'SEOUL', 'DERBY MATCH',
+        '<polygon points="66,44 98,76 66,108 34,76" fill="none" stroke="rgba(255,255,255,0.45)" stroke-width="2.5"/><circle cx="66" cy="76" r="10" fill="rgba(255,255,255,0.25)"/>'),
+    },
+    musical: {
+      key: 'musical', tag: '뮤지컬·연극', age: '만 8세 이상',
+      title: '뮤지컬 오페라의 밤 대극장 공연 (연습용)',
+      venue: '가상 씨어터 대극장', date: '11.22(일) 19:00', runtime: '약 160분 (인터미션 20분)',
+      stageHeader: 'STAGE / 오케스트라 피트',
+      dates: ['11.20(금)', '11.21(토)', '11.22(일)'], selectedDate: 2,
+      rounds: ['마티네 14:00', '저녁 19:00'], selectedRound: 1,
+      zones: ['VIP', 'VIP', 'VIP', 'VIP', 'R', 'R', 'R', 'R', 'S', 'S', 'A', 'A'], hotZone: 'VIP',
+      grades: [
+        { name: 'VIP석 1층', price: 170000, target: true }, { name: 'R석 1층', price: 140000 },
+        { name: 'S석 2층', price: 110000 }, { name: 'A석 3층', price: 80000 },
+      ],
+      svg: makePosterSVG('#3F0D12', '#9F1239', 'MUSICAL', 'OPERA', 'OF THE NIGHT',
+        '<circle cx="52" cy="72" r="20" fill="rgba(255,255,255,0.16)"/><circle cx="84" cy="82" r="20" fill="rgba(255,255,255,0.22)"/>'),
+    },
+    popup: {
+      key: 'popup', tag: '팝업·전시', age: '전체 관람가',
+      title: '성수 스튜디오 캐릭터 팝업스토어 사전예약 (연습용)',
+      venue: '성수 스페이스 A관', date: '11.21(토) 14:00', runtime: '회차당 60분 입장',
+      stageHeader: 'ENTRANCE / 전시·굿즈존 동선',
+      dates: ['11.20(금)', '11.21(토)', '11.22(일)'], selectedDate: 1,
+      rounds: ['1회 12:00', '2회 14:00', '3회 16:00'], selectedRound: 1,
+      zones: ['1회차', '2회차', '3회차', '4회차', '5회차', '6회차', '굿즈존', '포토존'], hotZone: '2회차',
+      grades: [
+        { name: '오전 1회차 입장권', price: 15000 }, { name: '오후 2회차 입장+굿즈', price: 25000, target: true },
+        { name: '오후 3회차 입장권', price: 15000 }, { name: '저녁 4회차 입장권', price: 15000 },
+      ],
+      svg: makePosterSVG('#7C2D12', '#C2410C', 'POP-UP', 'SEONGSU', 'STUDIO POPUP',
+        '<rect x="34" y="48" width="64" height="54" rx="12" fill="rgba(255,255,255,0.18)"/><circle cx="66" cy="75" r="14" fill="rgba(255,255,255,0.35)"/>'),
+    },
+    camping: {
+      key: 'camping', tag: '캠핑·글램핑', age: '전 연령 (체크인 15:00)',
+      title: '가평 별빛 포레스트 글램핑 & 오토캠핑 (연습용)',
+      venue: '가평 계곡 자연휴양림', date: '11.21(토) 1박 2일', runtime: '15:00 입실 / 11:00 퇴실',
+      stageHeader: 'CAMP MAP / 계곡·소나무 구역',
+      dates: ['11.20(금)', '11.21(토)', '11.22(일)'], selectedDate: 1,
+      rounds: ['1박 2일', '2박 3일'], selectedRound: 0,
+      zones: ['데크A', '데크B', '글램핑1', '글램핑2', '글램핑3', '카라반1', '카라반2', '숲속집'], hotZone: '글램핑1',
+      grades: [
+        { name: '프리미엄 글램핑 독채', price: 180000, target: true }, { name: '숲속 오토캠핑 데크', price: 60000 },
+        { name: '감성 카라반 사이트', price: 140000 }, { name: '일반 파쇄석 사이트', price: 45000 },
+      ],
+      svg: makePosterSVG('#0F3D3E', '#0F766E', 'CAMPING', 'FOREST', 'GLAMPING',
+        '<polygon points="66,44 98,104 34,104" fill="rgba(255,255,255,0.22)"/><circle cx="98" cy="48" r="10" fill="rgba(255,255,255,0.35)"/>'),
+    },
+  };
+
+  // 오늘 날짜 기준 향후 7일 중 다가오는 평일·주말 날짜 5개를 중복 없이 생성해 시연 시 항상 최신 날짜가 보이게 한다.
+  function buildUpcomingDates() {
+    const days = ['일', '월', '화', '수', '목', '금', '토'];
+    const now = new Date();
+    const list = [];
+    for (let i = 1; i <= 7 && list.length < 5; i++) {
+      const d = new Date(now);
+      d.setDate(now.getDate() + i);
+      const wd = d.getDay();
+      // 내일/모레 + 다가오는 금/토/일 우선 포함
+      if (i <= 2 || wd === 5 || wd === 6 || wd === 0) {
+        list.push(`${d.getMonth() + 1}.${d.getDate()}(${days[wd]})`);
+      }
+    }
+    if (list.length < 5) {
+      for (let i = 1; i <= 7 && list.length < 5; i++) {
+        const d = new Date(now);
+        d.setDate(now.getDate() + i);
+        const label = `${d.getMonth() + 1}.${d.getDate()}(${days[d.getDay()]})`;
+        if (!list.includes(label)) list.push(label);
+      }
+    }
+    return list;
+  }
+
+  const upcomingDates = buildUpcomingDates();
+  const satIdx = upcomingDates.findIndex((d) => d.includes('(토)'));
+  Object.values(EVENTS).forEach((item) => {
+    item.dates = upcomingDates;
+    item.selectedDate = satIdx >= 0 ? satIdx : Math.min(1, upcomingDates.length - 1);
+    const timePart = (item.date || '').split(' ').slice(1).join(' ');
+    item.date = timePart ? `${upcomingDates[item.selectedDate]} ${timePart}` : upcomingDates[item.selectedDate];
+  });
+
+  const params = new URLSearchParams(location.search);
+  const ev = EVENTS[params.get('event')] || EVENTS.concert;
+  const target = ev.grades.find((g) => g.target);
+  const won = (n) => n.toLocaleString('ko-KR') + '원';
+
+  let state;
+  let timerInterval = null;
+  const freshState = () => ({
+    available: false,
+    order: ev.grades.map((g) => g.name),
+    selectedDate: ev.selectedDate,
+    selectedRound: ev.selectedRound,
+    flip: false,
+    color: BUTTON_COLORS[0],
+    label: BUTTON_LABELS[0],
+  });
+
+  function selectDate(idx) {
+    state.selectedDate = idx;
+    render();
+  }
+
+  function selectRound(idx) {
+    state.selectedRound = idx;
+    render();
+  }
+
+  function renderStatic() {
+    document.querySelectorAll('#subnavLinks a').forEach((a) => a.classList.toggle('on', a.dataset.ev === ev.key));
+    document.getElementById('posterBox').innerHTML = ev.svg;
+    document.getElementById('evTag').textContent = ev.tag;
+    document.getElementById('evTitle').textContent = ev.title;
+    document.getElementById('evVenue').textContent = ev.venue;
+    const timeSuffix = (ev.date || '').split(' ').slice(1).join(' ');
+    const activeDate = ev.dates[state.selectedDate] || '';
+    document.getElementById('evDate').textContent = timeSuffix ? `${activeDate} ${timeSuffix}` : activeDate;
+    document.getElementById('evRuntime').textContent = ev.runtime;
+    document.getElementById('evAge').textContent = ev.age;
+    document.getElementById('stageHeader').textContent = ev.stageHeader;
+
+    document.getElementById('dates').innerHTML = ev.dates
+      .map((d, i) => `<button type="button" class="chip ${i === state.selectedDate ? 'sel' : ''}" onclick="selectDate(${i})">${d}</button>`)
+      .join('');
+    document.getElementById('rounds').innerHTML = ev.rounds
+      .map((r, i) => `<button type="button" class="chip ${i === state.selectedRound ? 'sel' : ''}" onclick="selectRound(${i})">${r}</button>`)
+      .join('');
+    document.getElementById('zonemap').innerHTML = ev.zones
+      .map((z) => `<div class="zone ${state.available && z === ev.hotZone ? 'hot' : ''}">${z}</div>`)
+      .join('');
+  }
+
+  function render() {
+    document.getElementById('booking').classList.toggle('flip', state.flip);
+    renderStatic();
+
+    const body = document.getElementById('gradeBody');
+    body.innerHTML = '';
+    state.order.forEach((name, idx) => {
+      const g = ev.grades.find((x) => x.name === name);
+      const open = state.available && g.target;
+      const discountPrice = Math.round(g.price * 0.95);
+      const tr = document.createElement('tr');
+      tr.innerHTML =
+        `<td class="grade"><span class="swatch" style="background:${SWATCHES[idx % SWATCHES.length]}"></span>${g.name}</td>` +
+        `<td>${won(g.price)}</td>` +
+        `<td style="color:#6B7280">${won(discountPrice)}</td>` +
+        `<td class="${open ? 'avail' : 'soldout'}">${open ? '잔여 2매' : '매진'}</td>`;
+      body.appendChild(tr);
+    });
+
+    const qty = Number(document.getElementById('qtySelect').value || 2);
+    document.getElementById('pDate').textContent = ev.dates[state.selectedDate];
+    document.getElementById('pRound').textContent = ev.rounds[state.selectedRound];
+    document.getElementById('pSeat').textContent = state.available ? target.name : '-';
+    document.getElementById('pFee').textContent = won(qty * 2000);
+    document.getElementById('pTotal').textContent = state.available ? won(target.price * qty + qty * 2000) : '-';
+
+    const slot = document.getElementById('btnSlot');
+    slot.innerHTML = '';
+    if (state.available) {
+      const btn = document.createElement('button');
+      btn.className = 'btn-reserve';
+      btn.id = 'reserveBtn';
+      btn.style.background = state.color;
+      btn.textContent = state.label;
+      btn.onclick = onReserveClicked;
+      slot.appendChild(btn);
+    } else {
+      slot.innerHTML = '<div class="btn-disabled">매진</div>';
+    }
+  }
+
+  function triggerCancellation() {
+    state.available = true;
+    const badge = document.getElementById('statusBadge');
+    badge.className = 'badge open';
+    badge.textContent = `${target.name} 잔여 2매`;
+    render();
+  }
+
+  function shuffleUILayout() {
+    state.order = [...state.order].sort(() => Math.random() - 0.5);
+    state.flip = Math.random() < 0.5;
+    state.color = BUTTON_COLORS[Math.floor(Math.random() * BUTTON_COLORS.length)];
+    state.label = BUTTON_LABELS[Math.floor(Math.random() * BUTTON_LABELS.length)];
+    render();
+  }
+
+  function onReserveClicked() {
+    const qty = Number(document.getElementById('qtySelect').value || 2);
+    const chosenDate = `${ev.dates[state.selectedDate]} ${ev.rounds[state.selectedRound]}`;
+    document.getElementById('paySummary').innerHTML =
+      `<div><b>${ev.title}</b></div><div>${ev.venue} · ${chosenDate}</div>` +
+      `<div>${target.name} ${qty}매 (${won(target.price)} × ${qty}) + 수수료 ${won(qty * 2000)}</div>` +
+      `<div>결제 금액 <b>${won(target.price * qty + qty * 2000)}</b></div>`;
+    document.getElementById('paySuccess').style.display = 'none';
+    document.getElementById('payForm').style.display = 'flex';
+    document.getElementById('holdingOverlay').style.display = 'flex';
+    startCountdown(HOLD_SECONDS);
+  }
+
+  function startCountdown(seconds) {
+    clearInterval(timerInterval);
+    let remain = seconds;
+    const show = () => {
+      const m = String(Math.floor(remain / 60)).padStart(2, '0');
+      const s = String(remain % 60).padStart(2, '0');
+      document.getElementById('timerDisplay').textContent = `${m}:${s}`;
+    };
+    show();
+    timerInterval = setInterval(() => { remain--; show(); if (remain <= 0) clearInterval(timerInterval); }, 1000);
+  }
+
+  document.getElementById('cardNumber').addEventListener('input', (e) => {
+    const digits = e.target.value.replace(/\D/g, '').slice(0, 16);
+    e.target.value = digits.replace(/(\d{4})(?=\d)/g, '$1-');
+  });
+  document.getElementById('cardExpiry').addEventListener('input', (e) => {
+    const digits = e.target.value.replace(/\D/g, '').slice(0, 4);
+    e.target.value = digits.length > 2 ? `${digits.slice(0, 2)}/${digits.slice(2)}` : digits;
+  });
+
+  function submitPayment() {
+    const card = document.getElementById('cardNumber').value.replace(/\D/g, '');
+    if (card.length !== 16) {
+      document.getElementById('cardNumber').style.borderColor = '#DC2626';
+      return;
+    }
+    const qty = Number(document.getElementById('qtySelect').value || 2);
+    const chosenDate = `${ev.dates[state.selectedDate]} ${ev.rounds[state.selectedRound]}`;
+    clearInterval(timerInterval);
+    document.getElementById('payForm').style.display = 'none';
+    const done = document.getElementById('paySuccess');
+    done.innerHTML = `<h3>결제가 완료되었습니다</h3><div>${ev.title}<br>${chosenDate} · ${target.name} ${qty}매</div>`;
+    done.style.display = 'block';
+  }
+
+  function resetDemo() {
+    clearInterval(timerInterval);
+    document.getElementById('holdingOverlay').style.display = 'none';
+    ['payerName', 'payerBirth', 'cardNumber', 'cardExpiry', 'cardPw'].forEach((id) => {
+      const el = document.getElementById(id);
+      el.value = '';
+      el.style.borderColor = '';
+    });
+    state = freshState();
+    const badge = document.getElementById('statusBadge');
+    badge.className = 'badge';
+    badge.textContent = '전 좌석 매진';
+    render();
+  }
+
+  window.setDynamicEventDate = function(eventDate) {
+    if (!eventDate) return;
+    const dt = new Date(eventDate);
+    if (Number.isNaN(dt.getTime())) return;
+    const days = ['일', '월', '화', '수', '목', '금', '토'];
+    const mdLabel = `${dt.getMonth() + 1}.${dt.getDate()}(${days[dt.getDay()]})`;
+    let idx = ev.dates.findIndex((d) => d === mdLabel);
+    if (idx < 0) {
+      ev.dates.unshift(mdLabel);
+      idx = 0;
+    }
+    state.selectedDate = idx;
+    render();
+  };
+
+  state = freshState();
+  render();
+</script>
+</body>
+</html>

@@ -1,0 +1,159 @@
+{
+  "test": {
+    "category": {
+      "accuracy": 1.0
+    },
+    "kind": {
+      "accuracy": 0.9991
+    },
+    "pax": {
+      "accuracy": 0.9925
+    },
+    "flex": {
+      "accuracy": 1.0
+    }
+  },
+  "realistic_eval": {
+    "summary": {
+      "category": {
+        "accuracy": 0.9643
+      },
+      "kind": {
+        "accuracy": 0.9643
+      },
+      "pax": {
+        "accuracy": 1.0
+      },
+      "flex": {
+        "accuracy": 1.0
+      }
+    },
+    "total": 28,
+    "mistakes": [
+      {
+        "text": "수서역 SRT 부산행 기차표 / 혼자 출장",
+        "expected": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "predicted": [
+          0,
+          1,
+          0,
+          0
+        ]
+      },
+      {
+        "text": "주말 데이트 @ 샤롯데씨어터 / 여친이랑",
+        "expected": [
+          3,
+          1,
+          1,
+          1
+        ],
+        "predicted": [
+          2,
+          1,
+          1,
+          1
+        ]
+      }
+    ]
+  },
+  "model_size_mb": 0.279,
+  "latency_ms_14events": 1.45,
+  "history": [
+    {
+      "epoch": 1,
+      "train_loss": 0.9069,
+      "val_acc": 0.9976
+    },
+    {
+      "epoch": 2,
+      "train_loss": 0.0887,
+      "val_acc": 0.9975
+    },
+    {
+      "epoch": 3,
+      "train_loss": 0.0499,
+      "val_acc": 0.9977
+    },
+    {
+      "epoch": 4,
+      "train_loss": 0.0395,
+      "val_acc": 0.9981
+    },
+    {
+      "epoch": 5,
+      "train_loss": 0.0336,
+      "val_acc": 0.9979
+    },
+    {
+      "epoch": 6,
+      "train_loss": 0.0312,
+      "val_acc": 0.9977
+    },
+    {
+      "epoch": 7,
+      "train_loss": 0.0266,
+      "val_acc": 0.9978
+    },
+    {
+      "epoch": 8,
+      "train_loss": 0.0252,
+      "val_acc": 0.9974
+    },
+    {
+      "epoch": 9,
+      "train_loss": 0.0208,
+      "val_acc": 0.996
+    },
+    {
+      "epoch": 10,
+      "train_loss": 0.024,
+      "val_acc": 0.9973
+    },
+    {
+      "epoch": 11,
+      "train_loss": 0.0214,
+      "val_acc": 0.9969
+    },
+    {
+      "epoch": 12,
+      "train_loss": 0.0201,
+      "val_acc": 0.9979
+    },
+    {
+      "epoch": 13,
+      "train_loss": 0.0196,
+      "val_acc": 0.9977
+    },
+    {
+      "epoch": 14,
+      "train_loss": 0.0187,
+      "val_acc": 0.9978
+    },
+    {
+      "epoch": 15,
+      "train_loss": 0.0215,
+      "val_acc": 0.9972
+    },
+    {
+      "epoch": 16,
+      "train_loss": 0.0176,
+      "val_acc": 0.9973
+    },
+    {
+      "epoch": 17,
+      "train_loss": 0.0173,
+      "val_acc": 0.9977
+    },
+    {
+      "epoch": 18,
+      "train_loss": 0.0193,
+      "val_acc": 0.9978
+    }
+  ]
+}

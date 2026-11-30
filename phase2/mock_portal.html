@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<!--
+  mock_portal.html : 통합 예약/예매 포털 메인 화면 (시연 전용)
+
+  역할:
+  - AI 에이전트가 특정 사이트 URL로 하드코딩 점프하지 않고,
+    포털 첫 화면에서 1단계 딥러닝(CalendarAnalyzer)이 분류한 카테고리 타일을
+    시각적으로 찾아 클릭해 진입하는 과정을 보여준다.
+  - 실제 예매 포털과 유사한 상단 검색/네비게이션 + 하단 푸터를 갖추되,
+    시연 리모컨은 하단 슬림 바로 분리해 화면 전체가 실제 웹사이트처럼 보이도록 구성했다.
+-->
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>티켓패스 (T-PASS) · 통합 예매 포털 (가상 시연)</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0;
+      font-family: "Malgun Gothic", "Noto Sans KR", -apple-system, "Segoe UI", sans-serif; }
+  body { background: #F5F7FA; color: #191F28; min-height: 100vh; display: flex; flex-direction: column; padding-bottom: 52px; }
+
+  /* 상단 유틸리티 & 네비게이션 */
+  .util-bar { background: #F1F3F6; border-bottom: 1px solid #E5E8EB; font-size: 12px; color: #6B7684; }
+  .util-inner { max-width: 1140px; margin: 0 auto; padding: 6px 24px; display: flex; justify-content: space-between; align-items: center; }
+  .util-links { display: flex; gap: 16px; }
+
+  .site-header { background: #FFFFFF; border-bottom: 1px solid #E5E8EB; }
+  .header-inner { max-width: 1140px; margin: 0 auto; padding: 14px 24px; display: flex; align-items: center; justify-content: space-between; gap: 20px; }
+  .brand-wrap { display: flex; align-items: center; gap: 10px; }
+  .brand-mark { width: 32px; height: 32px; border-radius: 8px; background: #191F28; color: #FFFFFF;
+                display: flex; align-items: center; justify-content: center; font-weight: 900; font-size: 15px; }
+  .logo { font-size: 21px; font-weight: 900; color: #191F28; letter-spacing: -0.5px; }
+  .logo small { font-size: 11px; font-weight: 600; color: #6B7684; margin-left: 6px; }
+
+  .search-box { flex: 1; max-width: 420px; display: flex; align-items: center; border: 1.5px solid #D1D6DB;
+                border-radius: 999px; background: #F9FAFB; padding: 4px 6px 4px 16px; }
+  .search-box input { flex: 1; border: 0; background: transparent; outline: none; font-size: 13px; color: #191F28; }
+  .search-box button { background: #191F28; color: #fff; border: 0; border-radius: 999px; padding: 6px 14px;
+                       font-size: 12px; font-weight: 700; cursor: pointer; }
+
+  .user-nav { display: flex; align-items: center; gap: 16px; font-size: 13px; color: #333D4B; font-weight: 600; }
+  .user-pill { background: #F2F4F6; padding: 6px 12px; border-radius: 999px; font-size: 12px; color: #191F28; }
+
+  .gnb { background: #FFFFFF; border-bottom: 1px solid #E5E8EB; }
+  .gnb-inner { max-width: 1140px; margin: 0 auto; padding: 0 24px; display: flex; gap: 26px; height: 42px; align-items: center;
+               font-size: 14px; font-weight: 700; color: #4E5968; }
+  .gnb-inner span { cursor: pointer; padding: 10px 0; border-bottom: 2px solid transparent; }
+  .gnb-inner span.on { color: #191F28; border-bottom-color: #191F28; }
+
+  /* 메인 포털 영역 (1280x800 첫 화면 안에 6개 카드 전체 노출) */
+  .portal { max-width: 1140px; width: 100%; margin: 0 auto; padding: 20px 24px 28px; flex: 1; display: flex; flex-direction: column; gap: 16px; }
+  .hero-strip { background: linear-gradient(90deg, #1E293B, #334155); color: #FFFFFF; border-radius: 12px;
+                padding: 16px 22px; display: flex; justify-content: space-between; align-items: center; }
+  .hero-strip h1 { font-size: 18px; font-weight: 800; letter-spacing: -0.3px; }
+  .hero-strip p { font-size: 12px; color: #CBD5E1; margin-top: 4px; }
+  .hero-tag { background: rgba(255,255,255,0.14); padding: 6px 12px; border-radius: 8px; font-size: 12px; font-weight: 700; }
+
+  .section-head { display: flex; justify-content: space-between; align-items: center; }
+  .section-head h2 { font-size: 16px; font-weight: 800; color: #191F28; }
+  .section-head span { font-size: 12px; color: #6B7684; }
+
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+  .card { border: 1px solid #E5E8EB; border-radius: 14px; padding: 18px 20px; cursor: pointer;
+          background: #FFFFFF; display: flex; flex-direction: column; gap: 10px;
+          transition: transform 0.12s, box-shadow 0.12s; text-decoration: none; color: inherit; }
+  .card:hover { transform: translateY(-2px); box-shadow: 0 8px 20px rgba(15, 23, 42, 0.08); }
+  .card-top { display: flex; justify-content: space-between; align-items: center; }
+
+  /* 시각 인식기(ColorBlob/Gemini)가 안정적으로 식별할 수 있는 상단 컬러 배지 (132x36px) */
+  .tile-badge { width: 132px; height: 36px; border-radius: 8px; color: #FFFFFF;
+                display: flex; align-items: center; justify-content: center;
+                font-size: 13px; font-weight: 800; letter-spacing: -0.3px; }
+  .card-subtag { font-size: 11px; color: #6B7684; background: #F2F4F6; padding: 4px 8px; border-radius: 6px; font-weight: 600; }
+  .card h3 { font-size: 17px; font-weight: 800; color: #191F28; }
+  .card p { font-size: 12.5px; color: #6B7684; line-height: 1.45; }
+  .card-meta { margin-top: auto; padding-top: 8px; border-top: 1px solid #F2F4F6; font-size: 11.5px; color: #4E5968;
+               display: flex; justify-content: space-between; }
+
+  /* 실제 웹서비스 형태의 푸터 */
+  .site-footer { background: #FFFFFF; border-top: 1px solid #E5E8EB; padding: 20px 24px; color: #6B7684; font-size: 12px; }
+  .footer-inner { max-width: 1140px; margin: 0 auto; display: flex; justify-content: space-between; gap: 20px; flex-wrap: wrap; }
+  .footer-links { display: flex; gap: 14px; font-weight: 600; color: #4E5968; margin-bottom: 6px; }
+
+  /* 하단 슬림 시연 리모컨 바 (화면 최하단 고정, 높이 44px) */
+  .remote-dock { position: fixed; left: 0; right: 0; bottom: 0; height: 44px; background: rgba(15, 23, 42, 0.94);
+                 color: #E2E8F0; display: flex; align-items: center; justify-content: center; gap: 12px; padding: 0 16px;
+                 z-index: 90; font-size: 12px; border-top: 1px solid #334155; }
+  .remote-label { font-weight: 700; color: #94A3B8; margin-right: 4px; }
+  .remote-dock button { background: #334155; color: #FFFFFF; border: 1px solid #475569; padding: 5px 12px;
+                        border-radius: 6px; font-size: 12px; font-weight: 600; cursor: pointer; }
+  .remote-dock button:hover { background: #475569; }
+</style>
+</head>
+<body>
+
+<div class="util-bar">
+  <div class="util-inner">
+    <span>연습용 가상 통합 포털 · 실제 상용 서비스와 무관합니다</span>
+    <div class="util-links">
+      <span>예매확인/취소</span><span>공지사항</span><span>고객센터 1588-0000</span>
+    </div>
+  </div>
+</div>
+
+<header class="site-header">
+  <div class="header-inner">
+    <div class="brand-wrap">
+      <div class="brand-mark">T</div>
+      <div class="logo">T-PASS <small>통합 예매</small></div>
+    </div>
+    <div class="search-box">
+      <input id="searchInput" placeholder="공연, 프로야구, KTX, 팝업스토어 검색" oninput="filterTiles(this.value)">
+      <button type="button" onclick="filterTiles(document.getElementById('searchInput').value)">검색</button>
+    </div>
+    <div class="user-nav">
+      <span>마이티켓</span>
+      <span>관심일정</span>
+      <span class="user-pill">홍길동님</span>
+    </div>
+  </div>
+</header>
+
+<nav class="gnb">
+  <div class="gnb-inner">
+    <span class="on" onclick="resetTiles()">홈</span>
+    <span onclick="location.href='mock_site.html'">철도·KTX</span>
+    <span onclick="location.href='mock_ticket_site.html?event=concert'">콘서트</span>
+    <span onclick="location.href='mock_ticket_site.html?event=baseball'">스포츠</span>
+    <span onclick="location.href='mock_ticket_site.html?event=musical'">뮤지컬·연극</span>
+    <span onclick="location.href='mock_ticket_site.html?event=popup'">전시·팝업</span>
+    <span onclick="location.href='mock_ticket_site.html?event=camping'">캠핑·레저</span>
+  </div>
+</nav>
+
+<main class="portal">
+  <section class="hero-strip">
+    <div>
+      <h1>이번 주 추천 티켓 · 승차권 통합 예매</h1>
+      <p>캘린더 일정 분석 결과에 따라 AI 에이전트가 아래 서비스 카테고리로 자동 이동합니다.</p>
+    </div>
+    <span class="hero-tag">취소표 실시간 모니터링 연동</span>
+  </section>
+
+  <div class="section-head">
+    <h2>예매 서비스 바로가기</h2>
+    <span id="countLabel">전체 6개 카테고리</span>
+  </div>
+
+  <section class="grid" id="tileGrid"></section>
+</main>
+
+<footer class="site-footer">
+  <div class="footer-inner">
+    <div>
+      <div class="footer-links">
+        <span>회사소개</span><span>이용약관</span><span>개인정보처리방침</span><span>청소년보호정책</span><span>고객센터</span>
+      </div>
+      <div>(주)티패스 시연환경 | 고객센터 1588-0000 | 본 페이지는 딥러닝 프로젝트 시연용 가상 사이트입니다.</div>
+    </div>
+    <div>© T-PASS Mock Environment</div>
+  </div>
+</footer>
+
+<aside class="remote-dock">
+  <span class="remote-label">시연 리모컨</span>
+  <button onclick="shuffleTiles()">[포털] 카테고리 타일 위치 섞기</button>
+  <button onclick="resetTiles()">[포털] 기본 순서로 초기화</button>
+</aside>
+
+<script>
+  // 각 카테고리의 고유 배지 색상(RGB)은 phase3/detector.py의 PORTAL_TILE_COLORS와 일치한다.
+  const TILES = [
+    {
+      key: 'TRAIN',
+      badge: '기차 · KTX',
+      sub: '전국 노선',
+      color: '#0C4DA2', // RGB(12, 77, 162)
+      title: '열차 승차권 예매',
+      desc: 'KTX · SRT · ITX 노선별 잔여석 조회 및 좌석 선점',
+      meta: '서울 ↔ 부산 외 28개 노선',
+      href: 'mock_site.html',
+    },
+    {
+      key: 'BASEBALL',
+      badge: '프로야구',
+      sub: '정규시즌',
+      color: '#16A34A', // RGB(22, 163, 74)
+      title: '프로야구 · 스포츠 티켓',
+      desc: '잠실 · 고척 · 문학 · 수원 구장별 테이블석 및 응원석 예매',
+      meta: '인기 매치 예매 오픈',
+      href: 'mock_ticket_site.html?event=baseball',
+    },
+    {
+      key: 'CONCERT',
+      badge: '콘서트',
+      sub: '예매 랭킹 1위',
+      color: '#E11D74', // RGB(225, 29, 116)
+      title: '콘서트 · 페스티벌',
+      desc: '단독 콘서트, 라이브 투어, 뮤직 페스티벌 지정석/스탠딩',
+      meta: 'SPRING LIVE 외 14건',
+      href: 'mock_ticket_site.html?event=concert',
+    },
+    {
+      key: 'MUSICAL',
+      badge: '뮤지컬 · 연극',
+      sub: '대극장',
+      color: '#7C3AED', // RGB(124, 58, 237)
+      title: '뮤지컬 · 대학로 연극',
+      desc: '대극장 라이선스 뮤지컬 및 대학로 인기 연극 VIP/R석',
+      meta: '오페라의 밤 외 9건',
+      href: 'mock_ticket_site.html?event=musical',
+    },
+    {
+      key: 'POPUP',
+      badge: '팝업 · 전시',
+      sub: '사전예약',
+      color: '#EA580C', // RGB(234, 88, 12)
+      title: '팝업스토어 · 전시회',
+      desc: '성수 · 더현대 팝업스토어 회차별 사전예약 및 특별전',
+      meta: '회차별 선착순 오픈',
+      href: 'mock_ticket_site.html?event=popup',
+    },
+    {
+      key: 'CAMPING',
+      badge: '캠핑 · 글램핑',
+      sub: '주말 인기',
+      color: '#0D9488', // RGB(13, 148, 136)
+      title: '캠핑장 · 자연휴양림',
+      desc: '전국 국립공원 야영장, 오토캠핑, 가평 글램핑 실시간 예약',
+      meta: '주말 1박 2일 예약',
+      href: 'mock_ticket_site.html?event=camping',
+    },
+  ];
+
+  let currentOrder = [...TILES];
+  let query = '';
+
+  function renderTiles() {
+    const grid = document.getElementById('tileGrid');
+    grid.innerHTML = '';
+    const filtered = currentOrder.filter((t) =>
+      !query || `${t.badge} ${t.title} ${t.desc}`.toLowerCase().includes(query.toLowerCase())
+    );
+    document.getElementById('countLabel').textContent = `표시 ${filtered.length}개 카테고리`;
+    filtered.forEach((t) => {
+      const a = document.createElement('a');
+      a.className = 'card';
+      a.href = t.href;
+      a.dataset.category = t.key;
+      a.innerHTML =
+        `<div class="card-top"><div class="tile-badge" style="background:${t.color}">${t.badge}</div>` +
+        `<span class="card-subtag">${t.sub}</span></div>` +
+        `<h3>${t.title}</h3>` +
+        `<p>${t.desc}</p>` +
+        `<div class="card-meta"><span>${t.meta}</span><span>바로가기 →</span></div>`;
+      grid.appendChild(a);
+    });
+  }
+
+  function filterTiles(val) {
+    query = val.trim();
+    renderTiles();
+  }
+
+  function shuffleTiles() {
+    query = '';
+    document.getElementById('searchInput').value = '';
+    currentOrder = [...currentOrder].sort(() => Math.random() - 0.5);
+    renderTiles();
+  }
+
+  function resetTiles() {
+    query = '';
+    document.getElementById('searchInput').value = '';
+    currentOrder = [...TILES];
+    renderTiles();
+  }
+
+  renderTiles();
+</script>
+</body>
+</html>

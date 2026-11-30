@@ -1,0 +1,9 @@
+fastapi
+uvicorn
+pydantic
+playwright
+pillow
+numpy
+requests
+torch
+

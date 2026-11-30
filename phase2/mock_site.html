@@ -1,0 +1,597 @@
+<!DOCTYPE html>
+<!--
+  mock_site.html : 연습용 가상 철도 예매 사이트 (시연 전용)
+
+  주의 - 에이전트(phase3)와 맞춰 둔 약속이므로 바꿀 때 함께 확인할 것:
+   1) 하단 슬림 시연 리모컨 바(높이 44px)는 색상 인식기(ColorBlobDetector)가 마스킹으로 제외한다.
+   2) 예약 버튼(#reserveBtn) 배경색은 파랑/빨강/보라/초록 4종 중 하나이고, 화면에 동시에 1개만 보인다.
+      (같은 4색을 다른 큰 버튼/배너에 쓰지 않아야 인식기 중심 좌표가 흔들리지 않는다.)
+   3) 리모컨 버튼 문구("취소표 2석 발생시키기", "예매 버튼 위치 무작위 변경", "초기화")는
+      Playwright가 글자로 찾으므로 다른 곳에 같은 문구를 쓰지 않는다.
+   4) 결제창(#holdingOverlay)이 보이면 '선점 성공'으로 판정한다.
+-->
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>레일패스 (RAILPASS) · 승차권 예매 (가상 시연)</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0;
+      font-family: "Malgun Gothic", "Noto Sans KR", -apple-system, "Segoe UI", sans-serif; }
+  body { background: #F1F5F9; color: #1E293B; min-height: 100vh; display: flex; flex-direction: column; padding-bottom: 52px; }
+
+  /* 상단 유틸 & 네비게이션 */
+  .util-bar { background: #0F172A; color: #CBD5E1; font-size: 11.5px; }
+  .util-inner { max-width: 1160px; margin: 0 auto; padding: 5px 24px; display: flex; justify-content: space-between; align-items: center; }
+  .util-links { display: flex; gap: 14px; }
+  .util-links a { color: #CBD5E1; text-decoration: none; }
+  .util-links a:hover { color: #FFFFFF; }
+
+  .navbar { background: #1B3A6B; color: #FFFFFF; border-bottom: 1px solid #152E56; }
+  .nav-inner { max-width: 1160px; margin: 0 auto; padding: 0 24px; height: 52px; display: flex; align-items: center; justify-content: space-between; gap: 20px; }
+  .brand { font-size: 20px; font-weight: 900; letter-spacing: -0.5px; display: flex; align-items: center; gap: 8px; }
+  .brand small { font-size: 11px; font-weight: 600; color: #BFDBFE; background: rgba(255,255,255,0.14); padding: 2px 7px; border-radius: 4px; }
+  .menu { display: flex; gap: 24px; font-size: 14px; font-weight: 600; color: #E2E8F0; }
+  .menu .on { color: #FFFFFF; border-bottom: 2px solid #FFFFFF; padding: 15px 0; }
+  .user-box { display: flex; align-items: center; gap: 10px; font-size: 12.5px; color: #E2E8F0; }
+  .user-pill { background: rgba(255,255,255,0.16); padding: 5px 11px; border-radius: 999px; font-weight: 700; }
+
+  /* 메인 컨텐츠 (1280x800 첫 화면 안에 조회폼 + 열차 목록 전체 노출) */
+  .site { max-width: 1160px; width: 100%; margin: 16px auto 24px; background: #FFFFFF; border-radius: 12px;
+          box-shadow: 0 2px 12px rgba(15, 23, 42, .08); position: relative; overflow: hidden; flex: 1; }
+  .content { padding: 18px 24px 22px; display: flex; flex-direction: column; gap: 14px; }
+
+  .page-head { display: flex; justify-content: space-between; align-items: center; }
+  .page-head h1 { font-size: 19px; font-weight: 800; color: #0F172A; }
+  .step-crumbs { display: flex; gap: 8px; font-size: 12px; color: #64748B; }
+  .step-crumbs .cur { color: #1B3A6B; font-weight: 800; }
+
+  /* 출발/도착역 및 조건 필터 바 */
+  .search { display: grid; grid-template-columns: 1fr auto 1fr 1fr 1fr 0.9fr auto; gap: 10px; align-items: end;
+            background: #F8FAFC; border: 1px solid #DCE3EC; border-radius: 10px; padding: 12px 14px; }
+  .field label { display: block; font-size: 11px; font-weight: 700; color: #64748B; margin-bottom: 4px; }
+  .field select { width: 100%; background: #FFFFFF; border: 1px solid #CBD5E1; border-radius: 6px; padding: 7px 9px;
+                  font-size: 13.5px; font-weight: 600; color: #0F172A; cursor: pointer; }
+  .swap-btn { width: 32px; height: 34px; border: 1px solid #CBD5E1; border-radius: 6px; background: #FFFFFF;
+              color: #475569; font-weight: 800; cursor: pointer; font-size: 14px; }
+  .swap-btn:hover { background: #F1F5F9; }
+  .search-btn { background: #1B3A6B; color: #FFFFFF; border: 0; padding: 9px 18px; border-radius: 6px;
+                font-size: 13.5px; font-weight: 700; cursor: pointer; height: 35px; }
+  .search-btn:hover { background: #152E56; }
+
+  .filter-bar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .type-tabs { display: flex; gap: 6px; align-items: center; }
+  .type-tab { border: 1px solid #CBD5E1; background: #FFFFFF; color: #475569; border-radius: 999px; padding: 5px 12px;
+              font-size: 12px; font-weight: 700; cursor: pointer; }
+  .type-tab.on { background: #1B3A6B; color: #FFFFFF; border-color: #1B3A6B; }
+  .route-info { font-size: 13px; color: #475569; display: flex; align-items: center; gap: 10px; }
+  .badge { padding: 4px 11px; border-radius: 999px; font-weight: 700; font-size: 12px; background: #FDE8E8; color: #B42318; }
+  .badge.open { background: #DCFCE7; color: #166534; }
+
+  /* 열차 시간표 테이블 */
+  table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+  thead th { background: #F1F5FA; border-top: 2px solid #1B3A6B; border-bottom: 1px solid #D9E0EA;
+             padding: 9px 8px; font-weight: 700; color: #334155; font-size: 12.5px; }
+  tbody td { border-bottom: 1px solid #E5E9F0; padding: 9px 8px; text-align: center; }
+  tbody tr:hover { background: #FAFCFF; }
+  td.name { font-weight: 800; text-align: left; padding-left: 12px; color: #0F172A; }
+  .train-chip { display: inline-block; font-size: 10.5px; font-weight: 800; padding: 2px 6px; border-radius: 4px;
+                margin-right: 6px; background: #E2E8F0; color: #1E293B; }
+  .train-chip.srt { background: #F3E8FF; color: #6B21A8; }
+  .station-time b { display: block; font-size: 14px; color: #0F172A; }
+  .station-time span { font-size: 11px; color: #64748B; }
+  .pill-sold { display: inline-block; padding: 3px 9px; border-radius: 6px; background: #F1F5F9; color: #94A3B8; font-size: 12px; font-weight: 600; }
+  .pill-avail { display: inline-block; padding: 3px 9px; border-radius: 6px; background: #DCFCE7; color: #166534; font-size: 12px; font-weight: 800; }
+  .fare { font-weight: 700; color: #334155; font-size: 13px; }
+
+  /* 레이아웃 변경 시연: 열 순서 반전 */
+  table.flip tr { display: flex; flex-direction: row-reverse; align-items: center; }
+  table.flip th, table.flip td { flex: 1; }
+  table.flip td.name { text-align: right; padding-right: 12px; padding-left: 8px; }
+
+  .btn-reserve { width: 148px; height: 42px; border: 0; border-radius: 7px; color: #FFFFFF;
+                 font-size: 14.5px; font-weight: 800; cursor: pointer; background: #2563EB; }
+  .btn-disabled { width: 148px; height: 42px; border: 0; background: transparent; color: #94A3B8;
+                  font-size: 12.5px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center; }
+
+  /* 푸터 */
+  .site-footer { background: #FFFFFF; border-top: 1px solid #E2E8F0; padding: 16px 24px; color: #64748B; font-size: 11.5px; }
+  .footer-inner { max-width: 1160px; margin: 0 auto; display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+  .footer-links { display: flex; gap: 14px; font-weight: 600; color: #475569; margin-bottom: 4px; }
+
+  /* 결제창 */
+  #holdingOverlay { display: none; position: fixed; inset: 0 0 44px 0; background: rgba(15, 23, 42, .55);
+                    z-index: 80; align-items: center; justify-content: center; padding: 20px; }
+  .pay-card { width: 500px; border: 1px solid #D9E0EA; border-radius: 12px; background: #FFFFFF;
+              box-shadow: 0 12px 32px rgba(15,23,42,.22); overflow: hidden; }
+  .pay-head { background: #1B3A6B; color: #FFFFFF; padding: 15px 22px; display: flex; justify-content: space-between; align-items: center; }
+  .pay-head b { font-size: 16px; }
+  .timer { font-size: 20px; font-weight: 800; font-variant-numeric: tabular-nums; }
+  .pay-body { padding: 18px 22px; display: flex; flex-direction: column; gap: 12px; }
+  .summary { background: #F1F5FA; border-radius: 8px; padding: 12px 15px; font-size: 13.5px; line-height: 1.75; }
+  .summary b { color: #1B3A6B; }
+  .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .form-field label { display: block; font-size: 12px; color: #64748B; margin-bottom: 4px; }
+  .form-field input { width: 100%; border: 1px solid #CBD5E1; border-radius: 6px; padding: 10px; font-size: 14.5px; }
+  .form-field.full { grid-column: 1 / -1; }
+  .pay-btn { background: #1B3A6B; color: #FFFFFF; border: 0; border-radius: 8px; padding: 14px; font-size: 15px; font-weight: 800; cursor: pointer; }
+  .pay-note { font-size: 12px; color: #64748B; text-align: center; }
+  #paySuccess { display: none; padding: 36px 22px; text-align: center; line-height: 1.8; }
+  #paySuccess h3 { font-size: 21px; color: #166534; margin-bottom: 8px; }
+
+  /* 하단 슬림 시연 리모컨 바 (높이 44px) */
+  .remote-dock { position: fixed; left: 0; right: 0; bottom: 0; height: 44px; background: rgba(15, 23, 42, 0.94);
+                 color: #E2E8F0; display: flex; align-items: center; justify-content: center; gap: 10px; padding: 0 16px;
+                 z-index: 90; font-size: 12px; border-top: 1px solid #334155; }
+  .remote-label { font-weight: 700; color: #94A3B8; margin-right: 4px; }
+  .remote-dock button { background: #334155; color: #FFFFFF; border: 1px solid #475569; padding: 5px 12px;
+                        border-radius: 6px; font-size: 12px; font-weight: 600; cursor: pointer; }
+  .remote-dock button:hover { background: #475569; }
+</style>
+</head>
+<body>
+
+<div class="util-bar">
+  <div class="util-inner">
+    <span>연습용 가상 철도 예매 사이트 · 실제 철도 서비스와 관련이 없습니다</span>
+    <div class="util-links">
+      <a href="mock_portal.html">← 통합 포털</a>
+      <span>승차권 확인</span>
+      <span>이용안내</span>
+      <span>철도고객센터 1544-0000</span>
+    </div>
+  </div>
+</div>
+
+<header class="navbar">
+  <div class="nav-inner">
+    <div class="brand">레일패스 <small>RAILPASS</small></div>
+    <nav class="menu">
+      <span class="on">승차권 예매</span>
+      <span>관광열차</span>
+      <span>할인·정기권</span>
+      <span>역·노선 안내</span>
+    </nav>
+    <div class="user-box">
+      <span>장바구니 0</span>
+      <span class="user-pill">홍길동님</span>
+    </div>
+  </div>
+</header>
+
+<main class="site">
+  <section class="content">
+    <div class="page-head">
+      <h1>일반승차권 조회 · 예매</h1>
+      <div class="step-crumbs"><span class="cur">1. 열차 조회</span><span>›</span><span>2. 호차/좌석 지정</span><span>›</span><span>3. 결제/발권</span></div>
+    </div>
+
+    <div class="search">
+      <div class="field">
+        <label for="depStation">출발역</label>
+        <select id="depStation" onchange="applySearch()">
+          <option value="서울" selected>서울</option>
+          <option value="수서">수서</option>
+          <option value="용산">용산</option>
+          <option value="영등포">영등포</option>
+          <option value="청량리">청량리</option>
+          <option value="광명">광명</option>
+          <option value="평택">평택</option>
+          <option value="수원">수원</option>
+          <option value="천안아산">천안아산</option>
+          <option value="오송">오송</option>
+          <option value="대전">대전</option>
+          <option value="동대구">동대구</option>
+          <option value="부산">부산</option>
+          <option value="강릉">강릉</option>
+          <option value="전주">전주</option>
+          <option value="익산">익산</option>
+          <option value="광주송정">광주송정</option>
+          <option value="여수EXPO">여수EXPO</option>
+        </select>
+      </div>
+      <button type="button" class="swap-btn" title="출발/도착 바꾸기" onclick="swapStations()">⇄</button>
+      <div class="field">
+        <label for="arrStation">도착역</label>
+        <select id="arrStation" onchange="applySearch()">
+          <option value="부산" selected>부산</option>
+          <option value="동대구">동대구</option>
+          <option value="대전">대전</option>
+          <option value="서울">서울</option>
+          <option value="수서">수서</option>
+          <option value="용산">용산</option>
+          <option value="수원">수원</option>
+          <option value="평택">평택</option>
+          <option value="천안아산">천안아산</option>
+          <option value="강릉">강릉</option>
+          <option value="전주">전주</option>
+          <option value="광주송정">광주송정</option>
+          <option value="여수EXPO">여수EXPO</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="dateSelect">출발일</label>
+        <select id="dateSelect" onchange="applySearch()"></select>
+      </div>
+      <div class="field">
+        <label for="timeSelect">출발 시간</label>
+        <select id="timeSelect" onchange="applySearch()">
+          <option>전체 시간</option>
+          <option>09:00 이후</option>
+          <option>12:00 이후</option>
+          <option>18:00 이후</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="paxSelect">인원</label>
+        <select id="paxSelect" onchange="applySearch()">
+          <option value="성인 2명" selected>성인 2명</option>
+          <option value="성인 1명">성인 1명</option>
+        </select>
+      </div>
+      <button type="button" class="search-btn" onclick="applySearch()">조회하기</button>
+    </div>
+
+    <div class="filter-bar">
+      <div class="type-tabs" id="typeTabs">
+        <button type="button" class="type-tab on" onclick="setTypeFilter('ALL', this)">전체 (6)</button>
+        <button type="button" class="type-tab" onclick="setTypeFilter('KTX', this)">KTX</button>
+        <button type="button" class="type-tab" onclick="setTypeFilter('SRT', this)">SRT</button>
+      </div>
+      <div class="route-info">
+        <span id="routeText">서울 → 부산 · 오늘 출발 · 성인 2명</span>
+        <span id="statusBadge" class="badge">잔여 0석 (전 열차 매진)</span>
+      </div>
+    </div>
+
+    <table id="trainTable">
+      <thead>
+        <tr>
+          <th>열차번호</th><th>출발</th><th>도착</th><th>소요</th><th>특실</th><th>일반실</th><th>운임(1인)</th><th>예약</th>
+        </tr>
+      </thead>
+      <tbody id="trainBody"></tbody>
+    </table>
+  </section>
+</main>
+
+<!-- 결제창: 에이전트가 예약 버튼을 누르면 나타난다 -->
+<div id="holdingOverlay">
+  <div class="pay-card">
+    <div class="pay-head">
+      <b>승차권 결제</b>
+      <span>남은 시간 <span class="timer" id="timerDisplay">05:00</span></span>
+    </div>
+
+    <div class="pay-body" id="payForm">
+      <div class="summary" id="paySummary">
+        <div><b>KTX 107</b> · 서울 19:30 → 부산 22:15</div>
+        <div>좌석 4호차 7A, 7B (성인 2명 · 일반실)</div>
+        <div>결제 금액 <b>119,600원</b></div>
+      </div>
+
+      <div class="form-row">
+        <div class="form-field">
+          <label for="payerName">예매자 이름</label>
+          <input id="payerName" autocomplete="off" placeholder="홍길동" maxlength="20">
+        </div>
+        <div class="form-field">
+          <label for="payerBirth">생년월일 6자리</label>
+          <input id="payerBirth" inputmode="numeric" autocomplete="off" placeholder="010101" maxlength="6">
+        </div>
+        <div class="form-field full">
+          <label for="cardNumber">카드 번호</label>
+          <input id="cardNumber" inputmode="numeric" autocomplete="off" placeholder="0000-0000-0000-0000" maxlength="19">
+        </div>
+        <div class="form-field">
+          <label for="cardExpiry">유효기간 (월/연)</label>
+          <input id="cardExpiry" autocomplete="off" placeholder="MM/YY" maxlength="5">
+        </div>
+        <div class="form-field">
+          <label for="cardPw">비밀번호 앞 2자리</label>
+          <input id="cardPw" type="password" autocomplete="off" placeholder="••" maxlength="2">
+        </div>
+      </div>
+
+      <button class="pay-btn" id="payBtn" onclick="submitPayment()">결제하기</button>
+      <div class="pay-note">연습용 화면이에요. 입력한 정보는 어디에도 저장되거나 전송되지 않습니다.</div>
+    </div>
+
+    <div id="paySuccess"></div>
+  </div>
+</div>
+
+<footer class="site-footer">
+  <div class="footer-inner">
+    <div>
+      <div class="footer-links">
+        <span>여객운송약관</span><span>개인정보처리방침</span><span>할인제도 안내</span><span>고객센터</span>
+      </div>
+      <div>레일패스(주) | 철도고객센터 1544-0000 | 본 페이지는 AI 에이전트 테스트용 가상 철도 사이트입니다.</div>
+    </div>
+    <div>© RAILPASS Mock Service</div>
+  </div>
+</footer>
+
+<aside class="remote-dock">
+  <span class="remote-label">시연 리모컨</span>
+  <button onclick="triggerCancellation()">[1] 취소표 2석 발생시키기</button>
+  <button onclick="shuffleUILayout()">[2] 예매 버튼 위치 무작위 변경</button>
+  <button onclick="resetDemo()">[3] 초기화</button>
+</aside>
+
+<script>
+  const TARGET_ID = 'KTX 107';
+  const HOLD_SECONDS = 300;
+  const BUTTON_COLORS = ['#2563EB', '#DC2626', '#7C3AED', '#059669'];   // 인식기가 아는 4색
+  const BUTTON_LABELS = ['예약하기', '예매 진행', '좌석 선택'];
+
+  const DEFAULT_ORDER = ['KTX 101', 'SRT 351', 'KTX 103', 'KTX 107', 'SRT 355', 'KTX 109'];
+  const TRAINS = {
+    'KTX 101': { type: 'KTX', dep: '18:10', arr: '20:55', dur: '2시간 45분', fare: 59800 },
+    'SRT 351': { type: 'SRT', dep: '18:25', arr: '20:57', dur: '2시간 32분', fare: 52600 },
+    'KTX 103': { type: 'KTX', dep: '18:45', arr: '21:30', dur: '2시간 45분', fare: 59800 },
+    'KTX 107': { type: 'KTX', dep: '19:30', arr: '22:15', dur: '2시간 45분', fare: 59800 },
+    'SRT 355': { type: 'SRT', dep: '19:50', arr: '22:22', dur: '2시간 32분', fare: 52600 },
+    'KTX 109': { type: 'KTX', dep: '20:15', arr: '23:00', dur: '2시간 45분', fare: 59800 },
+  };
+
+  let state = {
+    available: false,
+    order: [...DEFAULT_ORDER],
+    typeFilter: 'ALL',
+    flip: false,
+    color: BUTTON_COLORS[0],
+    label: BUTTON_LABELS[0],
+  };
+  let timerInterval = null;
+
+  function getRoute() {
+    return {
+      dep: document.getElementById('depStation').value,
+      arr: document.getElementById('arrStation').value,
+      date: document.getElementById('dateSelect').value,
+      pax: document.getElementById('paxSelect').value,
+    };
+  }
+
+  function applySearch() {
+    const r = getRoute();
+    document.getElementById('routeText').textContent = `${r.dep} → ${r.arr} · ${r.date} · ${r.pax}`;
+    render();
+  }
+
+  function swapStations() {
+    const depEl = document.getElementById('depStation');
+    const arrEl = document.getElementById('arrStation');
+    const tmp = depEl.value;
+    if ([...arrEl.options].some((o) => o.value === tmp) && [...depEl.options].some((o) => o.value === arrEl.value)) {
+      depEl.value = arrEl.value;
+      arrEl.value = tmp;
+    }
+    applySearch();
+  }
+
+  function setTypeFilter(kind, btn) {
+    state.typeFilter = kind;
+    document.querySelectorAll('.type-tab').forEach((el) => el.classList.remove('on'));
+    btn.classList.add('on');
+    render();
+  }
+
+  function render() {
+    const r = getRoute();
+    document.getElementById('trainTable').classList.toggle('flip', state.flip);
+    const body = document.getElementById('trainBody');
+    body.innerHTML = '';
+
+    state.order.forEach((id) => {
+      const t = TRAINS[id];
+      if (state.typeFilter !== 'ALL' && t.type !== state.typeFilter) return;
+
+      const isOpen = state.available && id === TARGET_ID;
+      const tr = document.createElement('tr');
+      const chipCls = t.type === 'SRT' ? 'train-chip srt' : 'train-chip';
+      tr.innerHTML =
+        `<td class="name"><span class="${chipCls}">${t.type}</span>${id.replace(t.type + ' ', '')}</td>` +
+        `<td class="station-time"><b>${t.dep}</b><span>${r.dep}</span></td>` +
+        `<td class="station-time"><b>${t.arr}</b><span>${r.arr}</span></td>` +
+        `<td>${t.dur}</td>` +
+        `<td><span class="pill-sold">매진</span></td>` +
+        `<td><span class="${isOpen ? 'pill-avail' : 'pill-sold'}">${isOpen ? '잔여 2석' : '매진'}</span></td>` +
+        `<td class="fare">${t.fare.toLocaleString('ko-KR')}원</td>` +
+        `<td></td>`;
+
+      const cell = tr.lastElementChild;
+      if (isOpen) {
+        const btn = document.createElement('button');
+        btn.className = 'btn-reserve';
+        btn.id = 'reserveBtn';
+        btn.style.background = state.color;
+        btn.textContent = state.label;
+        btn.onclick = onReserveClicked;
+        cell.appendChild(btn);
+      } else {
+        const off = document.createElement('div');
+        off.className = 'btn-disabled';
+        off.textContent = '매진';
+        cell.appendChild(off);
+      }
+      body.appendChild(tr);
+    });
+  }
+
+  function triggerCancellation() {
+    state.available = true;
+    state.typeFilter = 'ALL';
+    document.querySelectorAll('.type-tab').forEach((el, idx) => el.classList.toggle('on', idx === 0));
+    const badge = document.getElementById('statusBadge');
+    badge.className = 'badge open';
+    badge.textContent = '잔여 2석 (KTX 107 일반실)';
+    render();
+  }
+
+  // 사이트가 개편된 것처럼 열차 순서, 열 방향, 버튼 색/문구를 무작위로 바꾼다.
+  function shuffleUILayout() {
+    state.order = [...DEFAULT_ORDER].sort(() => Math.random() - 0.5);
+    state.flip = Math.random() < 0.5;
+    state.color = BUTTON_COLORS[Math.floor(Math.random() * BUTTON_COLORS.length)];
+    state.label = BUTTON_LABELS[Math.floor(Math.random() * BUTTON_LABELS.length)];
+    render();
+  }
+
+  function onReserveClicked() {
+    const r = getRoute();
+    const qty = r.pax.includes('1') ? 1 : 2;
+    const total = (59800 * qty).toLocaleString('ko-KR');
+    const t107 = TRAINS['KTX 107'] || { dep: '19:30', arr: '22:15' };
+    document.getElementById('paySummary').innerHTML =
+      `<div><b>KTX 107</b> · ${r.dep} ${t107.dep} → ${r.arr} ${t107.arr}</div>` +
+      `<div>좌석 4호차 7A${qty === 2 ? ', 7B' : ''} (${r.pax} · 일반실)</div>` +
+      `<div>결제 금액 <b>${total}원</b></div>`;
+    document.getElementById('paySuccess').style.display = 'none';
+    document.getElementById('payForm').style.display = 'flex';
+    document.getElementById('holdingOverlay').style.display = 'flex';
+    startCountdown(HOLD_SECONDS);
+  }
+
+  function startCountdown(seconds) {
+    clearInterval(timerInterval);
+    let remain = seconds;
+    const show = () => {
+      const m = String(Math.floor(remain / 60)).padStart(2, '0');
+      const s = String(remain % 60).padStart(2, '0');
+      document.getElementById('timerDisplay').textContent = `${m}:${s}`;
+    };
+    show();
+    timerInterval = setInterval(() => {
+      remain--;
+      show();
+      if (remain <= 0) clearInterval(timerInterval);
+    }, 1000);
+  }
+
+  document.getElementById('cardNumber').addEventListener('input', (e) => {
+    const digits = e.target.value.replace(/\D/g, '').slice(0, 16);
+    e.target.value = digits.replace(/(\d{4})(?=\d)/g, '$1-');
+  });
+  document.getElementById('cardExpiry').addEventListener('input', (e) => {
+    const digits = e.target.value.replace(/\D/g, '').slice(0, 4);
+    e.target.value = digits.length > 2 ? `${digits.slice(0, 2)}/${digits.slice(2)}` : digits;
+  });
+
+  function submitPayment() {
+    const card = document.getElementById('cardNumber').value.replace(/\D/g, '');
+    if (card.length !== 16) {
+      document.getElementById('cardNumber').style.borderColor = '#DC2626';
+      return;
+    }
+    const r = getRoute();
+    clearInterval(timerInterval);
+    document.getElementById('payForm').style.display = 'none';
+    const done = document.getElementById('paySuccess');
+    const t107 = TRAINS['KTX 107'] || { dep: '19:30', arr: '22:15' };
+    done.innerHTML = `<h3>결제가 완료되었습니다</h3><div>KTX 107 · 4호차 7A, 7B<br>${r.dep} ${t107.dep} → ${r.arr} ${t107.arr}</div>`;
+    done.style.display = 'block';
+  }
+
+  function resetDemo() {
+    clearInterval(timerInterval);
+    document.getElementById('holdingOverlay').style.display = 'none';
+    ['payerName', 'payerBirth', 'cardNumber', 'cardExpiry', 'cardPw'].forEach((id) => {
+      const el = document.getElementById(id);
+      el.value = '';
+      el.style.borderColor = '';
+    });
+    state = {
+      available: false,
+      order: [...DEFAULT_ORDER],
+      typeFilter: 'ALL',
+      flip: false,
+      color: BUTTON_COLORS[0],
+      label: BUTTON_LABELS[0],
+    };
+    document.querySelectorAll('.type-tab').forEach((el, idx) => el.classList.toggle('on', idx === 0));
+    const badge = document.getElementById('statusBadge');
+    badge.className = 'badge';
+    badge.textContent = '잔여 0석 (전 열차 매진)';
+    applySearch();
+  }
+
+  // 오늘 날짜 기준으로 향후 14일 출발일 옵션을 동적 생성한다.
+  (function populateDates() {
+    const dateEl = document.getElementById('dateSelect');
+    const days = ['일', '월', '화', '수', '목', '금', '토'];
+    const now = new Date();
+    for (let i = 0; i < 14; i++) {
+      const d = new Date(now);
+      d.setDate(now.getDate() + i);
+      const label = `${d.getMonth() + 1}.${d.getDate()}(${days[d.getDay()]})${i === 0 ? ' 오늘' : i === 1 ? ' 내일' : ''}`;
+      dateEl.add(new Option(label, label));
+    }
+  })();
+
+  window.setDynamicRoute = function(dep, arr, pax, depTime, eventDate) {
+    if (dep) {
+      const depEl = document.getElementById('depStation');
+      if (![...depEl.options].some((o) => o.value === dep)) {
+        depEl.add(new Option(dep, dep));
+      }
+      depEl.value = dep;
+    }
+    if (arr) {
+      const arrEl = document.getElementById('arrStation');
+      if (![...arrEl.options].some((o) => o.value === arr)) {
+        arrEl.add(new Option(arr, arr));
+      }
+      arrEl.value = arr;
+    }
+    if (pax) {
+      const paxEl = document.getElementById('paxSelect');
+      if ([...paxEl.options].some((o) => o.value === pax)) {
+        paxEl.value = pax;
+      }
+    }
+    if (eventDate) {
+      const dt = new Date(eventDate);
+      if (!Number.isNaN(dt.getTime())) {
+        const days = ['일', '월', '화', '수', '목', '금', '토'];
+        const mdLabel = `${dt.getMonth() + 1}.${dt.getDate()}(${days[dt.getDay()]})`;
+        const dateEl = document.getElementById('dateSelect');
+        const matched = [...dateEl.options].find((o) => o.value.startsWith(mdLabel));
+        if (matched) {
+          dateEl.value = matched.value;
+        } else {
+          dateEl.add(new Option(mdLabel, mdLabel), 0);
+          dateEl.value = mdLabel;
+        }
+      }
+    }
+    if (depTime) {
+      const targetTrain = TRAINS['KTX 107'];
+      if (targetTrain) {
+        targetTrain.dep = depTime;
+        const [hh, mm] = depTime.split(':').map(Number);
+        if (!Number.isNaN(hh)) {
+          const totalMin = hh * 60 + (mm || 0) + 165;
+          targetTrain.arr = `${String(Math.floor(totalMin / 60) % 24).padStart(2, '0')}:${String(totalMin % 60).padStart(2, '0')}`;
+        }
+      }
+    }
+    applySearch();
+  };
+
+  (function initFromQuery() {
+    const params = new URLSearchParams(window.location.search);
+    const dep = params.get('dep');
+    const arr = params.get('arr');
+    const pax = params.get('pax');
+    if (dep || arr || pax) {
+      window.setDynamicRoute(dep, arr, pax);
+    } else {
+      applySearch();
+    }
+  })();
+</script>
+</body>
+</html>
